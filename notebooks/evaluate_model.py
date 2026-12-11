@@ -10,7 +10,7 @@
 # | Part | What it is for |
 # |---|---|
 # | **Training** | The examples the model learns and is updated from |
-# | **Validation** | Examples kept aside to select the best model and catch overfitting |
+# | **Validation** | Examples kept aside to compare models and catch overfitting |
 # | **Test** | Examples kept aside to test how well a model performs on brand-new data |
 # 
 # We evaluate the model on each of the three parts in turn, and save the results so several models can later be compared with the [compare_models.ipynb](./compare_models.ipynb) Notebook.
@@ -58,14 +58,14 @@ from api.sentiment_eval import (
 # Evaluating a model requires knowing which model to evaluate, where it is saved, and where the data it is evaluated on lives. Instead of spreading this through the notebook, we keep it in a single code block. Here's the information this Notebook requires:
 # 
 # ```
-# MODEL_NAME:  roberta-base
+# MODEL_NAME:  See EVALUATION.md for how to choose a model
 # MODEL_PATH:  None
 # SPLITS_DIR:  ../rawdata/kaiaulu/sentiment/sentiment_classifier/splits
 # MODELS_DIR:  ../rawdata/kaiaulu/sentiment/sentiment_classifier/model
 # RESULTS_DIR: results
 # ```
 # 
-# `MODEL_NAME` can be any [Hugging Face](https://huggingface.co/models) model that works with `AutoModelForSequenceClassification`, once it has been trained with `train_model.ipynb`. By default the trained model is looked up in `MODELS_DIR` as `github-novielli-<MODEL_NAME>`. `MODEL_PATH` is only needed if the model was saved elsewhere.
+# `MODEL_NAME` is the model to evaluate. A Hugging Face model must be trained first. See [Choose or add a model](../EVALUATION.md#choose-or-add-a-model) in EVALUATION.md for which models can be used. By default the trained model is looked up in `MODELS_DIR` as `github-novielli-<MODEL_NAME>`. `MODEL_PATH` is only needed if the model was saved elsewhere.
 # 
 # `SPLITS_DIR` is the folder holding `train.csv`, `val.csv` and `test.csv`. Every model should be evaluated on the **same** split files, otherwise their scores cannot be compared fairly. `RESULTS_DIR` is where the scores and pictures are saved, and where the comparison notebook looks for them. All paths are relative to the `sentiment_classifier` folder.
 # 
@@ -83,31 +83,9 @@ RESULTS_DIR = "results"
 # %% [markdown]
 # # Evaluating Other Models
 # 
-# In this notebook, we evaluate a single model on the training, validation and test sets. To find the best model, we repeat this for each candidate by changing `MODEL_NAME` in the Project Configuration, and then compare the saved results with the [compare_models.ipynb](./compare_models.ipynb) Notebook.
+# In this notebook, we evaluate a single model on the training, validation and test sets. To compare several models, we repeat this for each one by changing `MODEL_NAME` in the Project Configuration, and then look at all of the saved results side by side with the [compare_models.ipynb](./compare_models.ipynb) Notebook.
 # 
-# ## Models from Hugging Face
-# 
-# Any [Hugging Face](https://huggingface.co/models) model that works with `AutoTokenizer` and `AutoModelForSequenceClassification` can be used by name, without code changes. For example, to use `distilbert-base-cased`, we first train it from the `sentiment_classifier` folder:
-# 
-# ```
-# python exec/train_model.py --splits_dir ../rawdata/kaiaulu/sentiment/sentiment_classifier/splits \
-#     --model_name distilbert-base-cased
-# ```
-# 
-# The model is saved as `MODELS_DIR/github-novielli-distilbert-base-cased`, where this notebook looks for it. A `/` in the name becomes `__`, e.g. `github-novielli-cardiffnlp__twitter-roberta-base`. We then set `MODEL_NAME = "distilbert-base-cased"` in the Project Configuration and run this notebook again. If the model was saved somewhere else with `--output`, `MODEL_PATH` should also be set to that file.
-# 
-# ## Other Kinds of Models
-# 
-# Any other kind of model can be added by writing a class with `load()` and `predict()` in [api/model_registry.py](../api/model_registry.py), and adding it to `REGISTRY`:
-# 
-# ```python
-# class AlwaysNeutral(SentimentModel):
-#     def predict(self, texts):
-#         return ["neutral" for text in texts]
-# 
-# # in REGISTRY:
-# "always-neutral": lambda models_dir: AlwaysNeutral(),
-# ```
+# For an explanation of which models can be used, how to train them, and how to add a model that is not from Hugging Face, see [Choose or add a model](../EVALUATION.md#choose-or-add-a-model) in EVALUATION.md.
 # 
 # ## Available Models
 # 
@@ -212,7 +190,7 @@ print(f"Gap:                 {gap:+.3f}")
 # %% [markdown]
 # # Test Set
 # 
-# The test set is the **final, unbiased check**, and it should only be looked at once a model has been chosen. If we use the test set to choose, it stops being a fair check. Models should be chosen with the validation set instead.
+# The test set is the **final, unbiased check**, and it should only be looked at once a model has been chosen. If we use the test set to choose, it stops being a fair check. Models should be compared on all of their training and validation results instead: the confusion matrices, the overall and per-label scores, and the gap between the two sets.
 
 # %%
 evaluate("test")
@@ -255,6 +233,7 @@ for split in SPLITS:
     folder = save_results(
         MODEL_NAME, split, data[split]["polarity"].tolist(), predictions[split],
         results_dir=REPO / RESULTS_DIR, data_path=split_path(REPO / SPLITS_DIR, split),
+        texts=data[split]["text"],
     )
 
 print(f"Saved in {folder.relative_to(REPO)}/:")

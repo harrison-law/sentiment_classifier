@@ -1,6 +1,8 @@
 import re
 import warnings
 
+from api.filter import USERNAME_REGEX
+
 # Dictionary to count token replacements
 counters = {}
 

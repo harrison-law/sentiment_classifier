@@ -80,6 +80,10 @@ class TransformerModel(SentimentModel):
                 f"be the same --model_name that {self.saved_path} was trained with."
             ) from error
         except RuntimeError as error:
+            # Only a state_dict mismatch means the file belongs to another model; other
+            # RuntimeErrors (e.g. out of memory, corrupted file) are passed on unchanged.
+            if "Error(s) in loading state_dict" not in str(error):
+                raise
             raise ValueError(
                 f"{self.saved_path} does not match {self.model_name}. Check that it was trained with "
                 f"--model_name {self.model_name}."

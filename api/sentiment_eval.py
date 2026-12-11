@@ -214,10 +214,11 @@ def unflatten_confusion_matrix(row):
     )
 
 
-def save_results(model_name, split, y_true, y_pred, results_dir, data_path=None):
+def save_results(model_name, split, y_true, y_pred, results_dir, data_path=None, texts=None):
     """
     Save everything the comparison notebook needs to <results_dir>/<model_name>/:
-        <split>_confusion_matrix.png, <split>_metrics.json, <split>_confusion_flat.csv
+        <split>_confusion_matrix.png, <split>_metrics.json, <split>_confusion_flat.csv,
+    and the predictions, one row per text, in <split>_predictions.csv.
 
     Args:
         model_name (str): Name of the model.
@@ -227,6 +228,7 @@ def save_results(model_name, split, y_true, y_pred, results_dir, data_path=None)
         results_dir (str or Path): Results folder.
         data_path (str or Path, optional): The split file that was used. A short fingerprint
             of it is saved, to detect models that were evaluated on different data.
+        texts (iterable, optional): The texts that were classified, saved next to the predictions.
 
     Returns:
         Path: The folder that was written to.
@@ -239,6 +241,11 @@ def save_results(model_name, split, y_true, y_pred, results_dir, data_path=None)
     plt.close(ax.figure)
 
     flatten_confusion_matrix(counts, model_name, split).to_csv(folder / f"{split}_confusion_flat.csv", index=False)
+
+    predictions = pd.DataFrame({"true": list(y_true), "predicted": list(y_pred)})
+    if texts is not None:
+        predictions.insert(0, "text", list(texts))
+    predictions.to_csv(folder / f"{split}_predictions.csv", index=False)
 
     metrics = {"model": model_name, "split": split, **compute_metrics(y_true, y_pred)}
     if data_path is not None:
@@ -272,21 +279,3 @@ def load_all_results(results_dir):
     results = pd.DataFrame(rows)
     results["split"] = pd.Categorical(results["split"], SPLITS, ordered=True)
     return results.sort_values(["model", "split"]).reset_index(drop=True)
-
-
-def pick_best_model(results):
-    """
-    Choose the model with the highest validation macro F1. If models tie, validation
-    accuracy decides, then alphabetical order. Test results are never used.
-
-    Args:
-        results (pd.DataFrame): Table returned by load_all_results.
-
-    Returns:
-        str: Name of the best model.
-    """
-    val = results[results["split"] == "val"]
-    if val.empty:
-        raise ValueError("No model has validation results yet.")
-    ranked = val.sort_values(["macro_f1", "accuracy", "model"], ascending=[False, False, True])
-    return ranked.iloc[0]["model"]

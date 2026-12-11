@@ -61,4 +61,4 @@ def remove_markdown_content(text):
         str: Cleaned text without Markdown formatting.
     """
     html = markdown(text)
-    return "".join(BeautifulSoup(html, "lxml").findAll(text=True))
+    return "".join(BeautifulSoup(html, "html.parser").find_all(string=True))

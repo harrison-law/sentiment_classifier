@@ -3,7 +3,9 @@
 # 
 # # Introduction
 # 
-# This notebook compares every sentiment model that was evaluated with the [evaluate_model.ipynb](./evaluate_model.ipynb) Notebook, and selects the best one. It uses the **evaluation** module (`api/sentiment_eval.py`) of the sentiment classifier.
+# This notebook compares every sentiment model that was evaluated with the [evaluate_model.ipynb](./evaluate_model.ipynb) Notebook. It lists their scores and confusion matrices side by side, so we can weigh all of the results and decide which model to use. It uses the **evaluation** module (`api/sentiment_eval.py`) of the sentiment classifier.
+# 
+# The comparison runs entirely in Python and does not need Kaiaulu. To use a model for predictions in Kaiaulu, pass its name as `model_name` to the pysenti calls in `sentiment_analysis.Rmd`.
 # 
 # Because it only reads the results that were already saved, and does not run any model, this notebook runs in seconds.
 
@@ -33,15 +35,12 @@ sys.path.insert(0, str(REPO))
 # Please ensure the packages in `env.yml` are installed (see the README.md for details). The following code block loads them, along with the sentiment classifier's own modules:
 
 # %%
-import shutil
-
 import matplotlib.pyplot as plt
-import pandas as pd
-from IPython.display import Markdown, display
+from IPython.display import display
 
 from api.labels import LABEL_ORDER
 from api.sentiment_eval import (
-    SPLITS, SPLIT_TITLES, load_all_results, pick_best_model, plot_confusion_matrix, unflatten_confusion_matrix,
+    SPLITS, SPLIT_TITLES, load_all_results, plot_confusion_matrix, unflatten_confusion_matrix,
 )
 
 # %% [markdown]
@@ -84,10 +83,14 @@ for split in SPLITS:
 # 
 # - **accuracy**: share of texts labeled correctly.
 # - **macro_f1**: overall score that gives the three labels equal weight.
+# - **precision_...**: when the model predicts this label, how often it is right.
 # - **recall_...**: out of all texts that truly have this label, the share the model found.
+# - **f1_...**: combines the precision and recall of this label into one number.
 
 # %%
-score_columns = ["accuracy", "macro_f1"] + [f"recall_{label}" for label in LABEL_ORDER]
+score_columns = ["accuracy", "macro_f1"] + [
+    f"{score}_{label}" for score in ["precision", "recall", "f1"] for label in LABEL_ORDER
+]
 table = results.set_index(["model", "split"])[["n"] + score_columns].rename(columns={"n": "texts"})
 table.style.format("{:.3f}", subset=score_columns)
 
@@ -136,27 +139,13 @@ for split in SPLITS:
 # - **Training score much higher than validation score** (gap above about 0.10): the model memorized its training examples. This is **overfitting**. A gap between 0.05 and 0.10 is **some overfitting**.
 # - **Both high and close together**: this is what we want.
 # 
-# These limits are rules of thumb, not exact cut-offs. The following code block applies them to every model, and plots both scores:
+# These limits are rules of thumb, not exact cut-offs. The following code block shows both scores and the gap between them for every model:
 
 # %%
 scores = results.pivot(index="model", columns="split", values="macro_f1").reindex(columns=SPLITS).loc[models]
 
-def describe(row):
-    """Apply the rules of thumb above to one model's training and validation macro F1."""
-    if pd.isna(row["train"]) or pd.isna(row["val"]):
-        return "results missing"
-    gap = row["train"] - row["val"]
-    if row["train"] < 0.70:
-        return "underfitting"
-    if gap > 0.10:
-        return "overfitting"
-    if gap > 0.05:
-        return "some overfitting"
-    return "good"
-
 learning = scores[["train", "val"]].rename(columns={"train": "training macro F1", "val": "validation macro F1"})
 learning["gap"] = scores["train"] - scores["val"]
-learning["reading"] = scores.apply(describe, axis=1)
 display(learning.style.format(precision=3))
 
 fig, ax = plt.subplots(figsize=(8, 1.4 + 0.6 * len(models)), layout="constrained")
@@ -180,101 +169,22 @@ plt.show()
 # %% [markdown]
 # In the plot, a longer line between the two markers of a model means a bigger gap between its training and validation scores, and therefore more overfitting.
 # 
-# # Selecting the Best Model
+# # Choosing a Model
 # 
-# We select the best model with one rule: **the best model is the one with the highest macro F1 on the validation set.** If two models tie, the higher validation accuracy wins.
+# No single score decides which model to use. This notebook does not rank the models, so we look at all of the results above together:
 # 
-# Why not choose with the test set? The test set is meant to tell us how the chosen model will do on new comments. If we picked the model with the best test score, we would partly be picking the luckiest one, and its score would look better than it really is. So we choose with the validation set first, and only then look at the test score of the chosen model.
-
-# %%
-best = pick_best_model(results)
-
-ranking = results[results["split"] == "val"].sort_values(
-    ["macro_f1", "accuracy", "model"], ascending=[False, False, True]
-)[["model", "macro_f1", "accuracy"]]
-ranking.insert(0, "rank", range(1, len(ranking) + 1))
-print("Ranking on the validation set:")
-display(ranking.style.format(precision=3).hide(axis="index"))
-print(f"Best model: {best}")
-
-# %% [markdown]
-# # Saving Figures of the Best Model
+# - **Confusion matrices**: which labels does each model mix up? Labeling a negative comment as positive, for example, may matter more to us than labeling it as neutral.
+# - **Accuracy and macro F1**: how well does each model do overall, and when the three labels count equally?
+# - **Precision, recall and F1 of each label**: is a model weak on a label that we care about?
+# - **Gap between training and validation scores**: does what the model learned carry over to comments it has not seen?
 # 
-# To make the results easy to share, we copy the confusion matrices of the best model to `RESULTS_DIR/figures/`. Figures from an earlier run are replaced.
-
-# %%
-figures_dir = REPO / RESULTS_DIR / "figures"
-figures_dir.mkdir(exist_ok=True)
-for old_figure in figures_dir.glob("*_confusion_matrix.png"):
-    old_figure.unlink()
-
-safe_name = best.replace("/", "__")
-for split in SPLITS:
-    source = REPO / RESULTS_DIR / safe_name / f"{split}_confusion_matrix.png"
-    if source.exists():
-        shutil.copy(source, figures_dir / f"{safe_name}_{split}_confusion_matrix.png")
-
-for path in sorted(figures_dir.glob("*.png")):
-    print(path.relative_to(REPO))
-
-# %% [markdown]
-# # Conclusion
+# When the results are close, the models may be about equally good.
 # 
-# The following code block summarizes the comparison in words: which model is best and by how much, whether it overfits, and how it performs on the test set.
-
-# %%
-def best_row(split):
-    rows = results[(results["model"] == best) & (results["split"] == split)]
-    return None if rows.empty else rows.iloc[0]
-
-val, test, train = best_row("val"), best_row("test"), best_row("train")
-lines = []
-
-if len(ranking) == 1:
-    lines.append(
-        f"**Only one model has validation results: {best}.** It is listed as best because there was nothing to "
-        "compare it with. Evaluate more models with evaluate_model.ipynb to get a real comparison."
-    )
-else:
-    second = ranking.iloc[1]
-    lines.append(
-        f"**The best model is {best}.** It has the highest validation macro F1 of the {len(ranking)} models: "
-        f"{val['macro_f1']:.3f}, compared with {second['macro_f1']:.3f} for {second['model']} in second place."
-    )
-    if val["macro_f1"] - second["macro_f1"] < 0.02:
-        lines.append(
-            f"The difference is small for {int(val['n'])} validation texts, so the two may be about equally good."
-        )
-
-if train is not None:
-    reading = describe(scores.loc[best])
-    gap = train["macro_f1"] - val["macro_f1"]
-    messages = {
-        "good": "so it does about as well on comments it has not seen",
-        "overfitting": "which is a clear sign of overfitting",
-        "some overfitting": "which points to some overfitting",
-        "underfitting": "and its training score is low, so it has not learned the task well",
-    }
-    lines.append(f"It scores {train['macro_f1']:.3f} on the training set, a gap of {gap:+.3f}, {messages[reading]}.")
-
-if test is None:
-    lines.append("It has no test results yet. Run evaluate_model.ipynb again for this model.")
-else:
-    recalls = {label: test[f"recall_{label}"] for label in LABEL_ORDER}
-    strongest, weakest = max(recalls, key=recalls.get), min(recalls, key=recalls.get)
-    lines.append(
-        f"**Final result on the test set:** it labels **{test['accuracy']:.1%}** of {int(test['n'])} comments "
-        f"correctly (macro F1 {test['macro_f1']:.3f}). It finds {strongest} comments most reliably "
-        f"({recalls[strongest]:.1%} of them) and {weakest} comments least reliably ({recalls[weakest]:.1%})."
-    )
-
-Markdown("\n\n".join(lines))
+# The test set is meant to tell us how a model will do on new comments. If we choose a model because of its test score, we may partly be picking the luckiest one, and its score would look better than it really is. So we compare the models on their training and validation results, and use the test results as a final check.
 
 # %% [markdown]
 # # Other Models and Data
 # 
-# In this notebook, we compared the saved results of every evaluated model and selected the best one using the validation set. To add a candidate to this comparison, train it with the [train_model.ipynb](./train_model.ipynb) Notebook, evaluate it with the [evaluate_model.ipynb](./evaluate_model.ipynb) Notebook, and run this notebook again.
+# In this notebook, we compared the saved results of every evaluated model. To add a model to this comparison, train it with the [train_model.ipynb](./train_model.ipynb) Notebook, evaluate it with the [evaluate_model.ipynb](./evaluate_model.ipynb) Notebook, and run this notebook again.
 # 
 # If the data is split again, the old results no longer describe the same data. In that case, every model should be evaluated again on the new split files before it is compared, otherwise the warnings in the Load Evaluation Results section will flag the mismatch.
-
-

@@ -1,23 +1,12 @@
 import random
-import os
 import numpy as np
 import pandas as pd
 import torch
 import time
-import matplotlib.pyplot as plt
+from pathlib import Path
 from torch.utils.data import TensorDataset, DataLoader, RandomSampler, SequentialSampler
-from io import StringIO
-from unicodedata import category
-from markdown import markdown
 from sklearn.metrics import precision_score, recall_score, f1_score, accuracy_score, classification_report, confusion_matrix
-from torch.utils.data import DataLoader, RandomSampler
-from transformers import (
-    BertTokenizer, BertForSequenceClassification, BertForMaskedLM,
-    XLNetTokenizer, XLNetForSequenceClassification,
-    RobertaTokenizer, RobertaForSequenceClassification, RobertaForMaskedLM,
-    AlbertTokenizer, AlbertForSequenceClassification, AlbertForMaskedLM,
-    get_scheduler
-)
+from transformers import get_scheduler
 from transformers.utils import logging as transformers_logging
 from torch.optim import AdamW
 
@@ -36,15 +25,6 @@ elif torch.cuda.is_available():
     device = torch.device("cuda")  # For NVIDIA GPUs (rare on macOS)
 else:
     device = torch.device("cpu")   # Fallback to CPU
-#device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-MODEL_NAMES = ['bert', 'xlnet', 'roberta', 'albert']
-
-MODELS = [(BertForSequenceClassification,BertTokenizer,'bert-base-cased'),
-          (XLNetForSequenceClassification, XLNetTokenizer,'xlnet-base-cased'),
-          (RobertaForSequenceClassification, RobertaTokenizer,'roberta-base'),
-          (AlbertForSequenceClassification, AlbertTokenizer,'albert-base-v1')
-        ]
 
 def build_dataset(df, tokenizer):
     """
@@ -89,8 +69,10 @@ def train_model(train_df, val_df, model_save_path, model_task, model_tokenizer, 
         str: The path where the best model was saved.
     """
     seed_torch(42)
+    Path(model_save_path).parent.mkdir(parents=True, exist_ok=True)
 
-    tokenizer = model_tokenizer.from_pretrained(model_name, do_lower_case=True)
+    # Use each model's own tokenizer settings (e.g. a cased model must not lowercase its input).
+    tokenizer = model_tokenizer.from_pretrained(model_name)
 
     train_data = build_dataset(train_df, tokenizer)
     val_data = build_dataset(val_df, tokenizer)
@@ -184,14 +166,16 @@ def load_model(model_saved_path, model_task, model_tokenizer, model_name):
     Returns:
         tuple: (model, tokenizer)
     """
-    tokenizer = model_tokenizer.from_pretrained(model_name, do_lower_case=True)
+    tokenizer = model_tokenizer.from_pretrained(model_name)
 
     # Hide the "you should probably TRAIN this model" message while loading: it is about the
     # untrained starting weights, which are replaced by the trained ones on the next line.
     verbosity = transformers_logging.get_verbosity()
     transformers_logging.set_verbosity_error()
-    model = model_task.from_pretrained(model_name, num_labels=len(LABELS), ignore_mismatched_sizes=True)
-    transformers_logging.set_verbosity(verbosity)
+    try:
+        model = model_task.from_pretrained(model_name, num_labels=len(LABELS), ignore_mismatched_sizes=True)
+    finally:
+        transformers_logging.set_verbosity(verbosity)
 
     model.load_state_dict(torch.load(model_saved_path, map_location=device))
     model.to(device)
@@ -240,7 +224,8 @@ def evaluate_model(test_df, model_saved_path, model_task, model_tokenizer, model
         model_name (str): Hugging Face model name, e.g., "bert-base-cased"
 
     Returns:
-        dict: JSON-serializable test metrics: weighted accuracy/precision/recall/f1,
+        dict: JSON-serializable test metrics: accuracy, weighted precision/recall/f1
+        ("average": "weighted"), macro_f1 (as reported by api/sentiment_eval.py),
         class labels, a confusion matrix (rows = true, cols = predicted, in label
         order), and per-class precision/recall/f1/support.
     """
@@ -255,14 +240,16 @@ def evaluate_model(test_df, model_saved_path, model_task, model_tokenizer, model
     precision = precision_score(true_labels, predictions, average='weighted', zero_division=0)
     recall = recall_score(true_labels, predictions, average='weighted', zero_division=0)
     f1 = f1_score(true_labels, predictions, average='weighted', zero_division=0)
+    macro_f1 = f1_score(true_labels, predictions, labels=LABEL_ORDER, average='macro', zero_division=0)
     conf_matrix = confusion_matrix(true_labels, predictions, labels=LABEL_ORDER)
 
     # Print metrics
     print("Evaluation Metrics:")
     print(f"Accuracy: {accuracy:.4f}")
-    print(f"Precision: {precision:.4f}")
-    print(f"Recall: {recall:.4f}")
-    print(f"F1 Score: {f1:.4f}")
+    print(f"Precision (weighted): {precision:.4f}")
+    print(f"Recall (weighted): {recall:.4f}")
+    print(f"F1 Score (weighted): {f1:.4f}")
+    print(f"F1 Score (macro): {macro_f1:.4f}")
     print("Confusion Matrix (rows = true, columns = predicted):")
     print(pd.DataFrame(conf_matrix, index=LABEL_ORDER, columns=LABEL_ORDER))
 
@@ -285,6 +272,8 @@ def evaluate_model(test_df, model_saved_path, model_task, model_tokenizer, model
         "precision": float(precision),
         "recall": float(recall),
         "f1": float(f1),
+        "average": "weighted",
+        "macro_f1": float(macro_f1),
         "labels": LABEL_ORDER,
         "confusion_matrix": conf_matrix.astype(int).tolist(),
         "per_class": per_class,
